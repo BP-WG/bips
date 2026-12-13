@@ -116,7 +116,7 @@ The following algorithm defines script validation rules, applied to a transactio
 - Name the next top witness stack element `merkle_path` and remove it from the stack;
 - Fail and terminate if `script` is larger than 10000 bytes or any of the remaining witness stack elements is larger than 520 bytes;
 - Let `l` be a byte length of `merkle_path`;
-- If `l > 2048` (more than 128 Merkle levels) or `l` is not a multiple of 32, fail and terminate;
+- If `l > 2048` (more than 64 Merkle levels) or `l` is not a multiple of 32, fail and terminate;
 - Split `merkle_path` into 32-byte long element vector `M`;
 - Let $k = \mathtt{hash}_{ScriptLeaf}(\mathtt{concat}(\mathtt{compact\_size}(script), script))$; also call it the _scriptleaf hash_.
 - For m in M,
