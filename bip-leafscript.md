@@ -12,7 +12,7 @@ Requires: 340, 341, 342
 
 # Abstract
 
-This standard specifies **LeafScript**, the default script validation system for Pay-to-Script-Tree ([BIP-P2ST]) SegWit version 2 outputs. LeafScript adapts [BIP-342] Tapscript execution rules to P2ST's simplified witness layout and redefines three contiguous `OP_SUCCESSx` opcodes — `OP_SUCCESS232` (`0xE8`), `OP_SUCCESS233` (`0xE9`), and `OP_SUCCESS234` (`0xEA`) — as `OP_CHECK448SIG`, `OP_CHECK448SIGVERIFY`, and `OP_CHECK448SIGADD` to verify [BIP-Schnorr448] Decaf448 Schnorr signatures alongside [BIP-340] `secp256k1` signatures.
+This standard specifies **LeafScript**, the default script validation system for Pay-to-Script-Tree ([BIP-P2ST]) SegWit version 2 outputs. LeafScript adapts [BIP-342] Tapscript execution rules to P2ST's simplified witness layout and redefines three contiguous `OP_SUCCESSx` opcodes — `OP_SUCCESS232` (`0xE8`), `OP_SUCCESS233` (`0xE9`), and `OP_SUCCESS234` (`0xEA`) — as `OP_CHECK448SIG`, `OP_CHECK448SIGVERIFY`, and `OP_CHECK448SIGADD` to verify [BIP-Schnorr448SF] Decaf448 Schnorr signatures alongside [BIP-340] `secp256k1` signatures.
 
 # Motivation
 
@@ -20,7 +20,7 @@ This standard specifies **LeafScript**, the default script validation system for
 
 Directly reusing [BIP-342] Tapscript inside [BIP-P2ST] leaves two gaps:
 - P2ST removes the Taproot annex and leaf version byte, replaces `tapleaf_hash` with `scriptleaf_hash`, and unconditionally restores pre-Taproot size limits (10,000 bytes for witness scripts and 520 bytes for witness stack elements) before script decoding;
-- Tapscript only defines signature verification opcodes for 256-bit `secp256k1` ([BIP-340]), providing no consensus mechanism to verify higher-security 448-bit Decaf448 Schnorr signatures ([BIP-Schnorr448]).
+- Tapscript only defines signature verification opcodes for 256-bit `secp256k1` ([BIP-340]), providing no consensus mechanism to verify higher-security 448-bit Decaf448 Schnorr signatures ([BIP-Schnorr448SF]).
 
 LeafScript resolves both gaps cleanly:
 - aligns [BIP-342] script validation, resource limits, and signature hashing with [BIP-P2ST];
@@ -40,15 +40,15 @@ LeafScript applies exclusively to valid [BIP-P2ST] (SegWit version 2, 32-byte wi
   - `OP_SUCCESS233` (`0xE9`) $\rightarrow$ `OP_CHECK448SIGVERIFY`
   - `OP_SUCCESS234` (`0xEA`) $\rightarrow$ `OP_CHECK448SIGADD` [^2]
 
-  These opcodes mirror [BIP-342]'s `OP_CHECKSIG*` semantics for 56-byte public keys and 112- or 113-byte signatures as specified in [BIP-Schnorr448], preserving batch verifiability and unknown public key types for future soft forks [^3].
-- **Common signature message**: reuses [BIP-341] `SigMsg(hash_type, 1)` with `annex_present = 0` and a 37-byte extension `scriptleaf_hash || key_version || codesep_pos`, setting `key_version = 0x00` for [BIP-340] opcodes and `key_version = 0x01` for [BIP-Schnorr448] opcodes [^4].
-- **Sigops budget**: retains [BIP-342]'s per-input execution budget (`50 + serialized_witness_size`), deducting `50` per non-empty [BIP-340] signature check and `100` per non-empty [BIP-Schnorr448] signature check, without altering [BIP-141] transaction weight, block weight, or the SegWit witness discount [^5].
+  These opcodes mirror [BIP-342]'s `OP_CHECKSIG*` semantics for 56-byte public keys and 112- or 113-byte signatures as specified in [BIP-Schnorr448SF], preserving batch verifiability and unknown public key types for future soft forks [^3].
+- **Common signature message**: reuses [BIP-341] `SigMsg(hash_type, 1)` with `annex_present = 0` and a 37-byte extension `scriptleaf_hash || key_version || codesep_pos`, setting `key_version = 0x00` for [BIP-340] opcodes and `key_version = 0x01` for [BIP-Schnorr448SF] opcodes [^4].
+- **Sigops budget**: retains [BIP-342]'s per-input execution budget (`50 + serialized_witness_size`), deducting `50` per non-empty [BIP-340] signature check and `100` per non-empty [BIP-Schnorr448SF] signature check, without altering [BIP-141] transaction weight, block weight, or the SegWit witness discount [^5].
 
 # Rationale
 
 [^1]: Alignment with P2ST Witness Layout and Pre-Taproot Limits.
 
-Because [BIP-P2ST] enforces the 10,000-byte witness script limit and the 520-byte witness stack element limit *before* entering script decoding, remaining `OP_SUCCESSx` opcodes cannot bypass these limits (fixing Taproot's unbounded-element `OP_SUCCESSx` bug). Retaining the pre-Taproot 520-byte stack element limit throughout LeafScript execution avoids oversized data-push elements and preserves [BIP-342]'s hashing-opcode CPU cost bound, while comfortably fitting [BIP-340] (32-byte keys, 64/65-byte signatures) and [BIP-Schnorr448] (56-byte keys, 112/113-byte signatures). Removing the annex and leaf version eliminates unused validation branches and matches P2ST's commitment structure.
+Because [BIP-P2ST] enforces the 10,000-byte witness script limit and the 520-byte witness stack element limit *before* entering script decoding, remaining `OP_SUCCESSx` opcodes cannot bypass these limits (fixing Taproot's unbounded-element `OP_SUCCESSx` bug). Retaining the pre-Taproot 520-byte stack element limit throughout LeafScript execution avoids oversized data-push elements and preserves [BIP-342]'s hashing-opcode CPU cost bound, while comfortably fitting [BIP-340] (32-byte keys, 64/65-byte signatures) and [BIP-Schnorr448SF] (56-byte keys, 112/113-byte signatures). Removing the annex and leaf version eliminates unused validation branches and matches P2ST's commitment structure.
 
 [^2]: Choice of Opcodes `0xE8`, `0xE9`, and `0xEA`.
 
@@ -81,7 +81,7 @@ Decaf448 operates over a 448-bit prime field and 446-bit scalars, making individ
 - *Succeed*: terminate script validation and accept the transaction input.
 - *LeafScript*: the witness script `S`, initial witness stack `W`, scriptleaf hash `scriptleaf_hash` ($k_1 = \mathtt{hash}_{\text{ScriptLeaf}}(\mathtt{compactSize}(S) \parallel S)$), and total serialized input witness byte length `w_len` (including the witness item count and per-item `CompactSize` prefixes) produced by [BIP-P2ST] validation.
 - `Verify340`: `Verify` as specified in [BIP-340].
-- `Verify448`: `Verify` as specified in [BIP-Schnorr448].
+- `Verify448`: `Verify` as specified in [BIP-Schnorr448SF].
 
 Other terms have the same meaning as in [BIP-141], [BIP-341], [BIP-342], and [BIP-P2ST].
 
@@ -280,5 +280,5 @@ This BIP is licensed under the CC-BY-4.0 license.
 [BIP-341]: https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki
 [BIP-342]: https://github.com/bitcoin/bips/blob/master/bip-0342.mediawiki
 [BIP-P2ST]: ./bip-p2st.md
-[BIP-Schnorr448]: ./bip-schnorr448.md
+[BIP-Schnorr448SF]: ./bip-schnorr448sf.md
 [schnorr448]: https://github.com/BP-WG/schnorr448

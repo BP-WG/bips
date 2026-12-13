@@ -40,7 +40,7 @@ This proposal defines:
   - replacing control block witness element with a simple Merkle path proof;
   - getting rid of unnecessary leaf version byte [^3].
 
-By default, the proposal uses [BIP-LeafScript]-defined script validation rules (adapting [BIP-342] Tapscript to P2ST and supporting both [BIP-340] `secp256k1` and [BIP-Schnorr448] Decaf448 Schnorr signatures). These rules may be optionally extended by additional opcodes, including new cryptographic primitives, defined in other or future BIP(s) [^4].
+By default, the proposal uses [BIP-LeafScript]-defined script validation rules (adapting [BIP-342] Tapscript to P2ST and supporting both [BIP-340] `secp256k1` and [BIP-Schnorr448SF] Decaf448 Schnorr signatures). These rules may be optionally extended by additional opcodes, including new cryptographic primitives, defined in other or future BIP(s) [^4].
 
 Non-consensus parts used for working with P2ST outputs (address format, BIP32 derivation etc) should be defined in a dedicated separate BIP(s) [^5].
 
@@ -58,7 +58,7 @@ Annex, introduced in Taproot soft fork [BIP-341] is the last optional element in
 
 Taproot had removed previously-existing restrictions (10000 bytes) on witness script length and allowed a witness script containing any `OP_SUCCESSx` opcode to bypass the maximal witness stack element size (520 bytes). The removal of these restrictions never had a known use case for financial transactions, while permitting oversized arbitrary data in witness stack elements.
 
-The proposal unconditionally restores both pre-Taproot limits before script decoding: 10000 bytes for the witness script and 520 bytes for every witness stack element passed to script execution. This closes Taproot's `OP_SUCCESSx` witness-size bypass, leaves [BIP-141] transaction weight and witness discount rules unchanged, and easily accommodates both [BIP-340] and [BIP-Schnorr448] keys and signatures.
+The proposal unconditionally restores both pre-Taproot limits before script decoding: 10000 bytes for the witness script and 520 bytes for every witness stack element passed to script execution. This closes Taproot's `OP_SUCCESSx` witness-size bypass, leaves [BIP-141] transaction weight and witness discount rules unchanged, and easily accommodates both [BIP-340] and [BIP-Schnorr448SF] keys and signatures.
 
 [^3]: [Removing Leaf Version](#removing-leaf-version).
 
@@ -188,4 +188,4 @@ No LLM (so-called “AI” or “SI”) assistants were used in preparing or wor
 [BIP-342]: https://github.com/bitcoin/bips/blob/master/bip-0342.mediawiki
 [BIP-360]: https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki
 [BIP-LeafScript]: ./bip-leafscript.md
-[BIP-Schnorr448]: ./bip-schnorr448.md
+[BIP-Schnorr448SF]: ./bip-schnorr448sf.md
