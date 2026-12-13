@@ -19,7 +19,7 @@ This standard specifies **LeafScript**, the default script validation system for
 [BIP-P2ST] intentionally decouples SegWit version 2 output commitment and Merkle-tree verification from leaf script semantics so that scripting rules and cryptographic primitives can be reviewed and composed modularly.
 
 Directly reusing [BIP-342] Tapscript inside [BIP-P2ST] leaves two gaps:
-- P2ST removes the Taproot annex and leaf version byte, replaces `tapleaf_hash` with `scriptleaf_hash`, and restores a 10,000-byte limit on both scripts and witness stack elements before script decoding;
+- P2ST removes the Taproot annex and leaf version byte, replaces `tapleaf_hash` with `scriptleaf_hash`, and unconditionally restores pre-Taproot size limits (10,000 bytes for witness scripts and 520 bytes for witness stack elements) before script decoding;
 - Tapscript only defines signature verification opcodes for 256-bit `secp256k1` ([BIP-340]), providing no consensus mechanism to verify higher-security 448-bit Decaf448 Schnorr signatures ([BIP-Schnorr448]).
 
 LeafScript resolves both gaps cleanly:
@@ -33,7 +33,7 @@ LeafScript applies exclusively to valid [BIP-P2ST] (SegWit version 2, 32-byte wi
 
 - **Inherited Tapscript semantics**: retains [BIP-342] opcode behavior, including disabled `OP_CHECKMULTISIG` and `OP_CHECKMULTISIGVERIFY`, consensus-enforced `MINIMALIF`, `OP_CHECKLOCKTIMEVERIFY` ([BIP-65]), `OP_CHECKSEQUENCEVERIFY` ([BIP-112]), `OP_CODESEPARATOR`, and [BIP-340] signature opcodes (`OP_CHECKSIG`, `OP_CHECKSIGVERIFY`, `OP_CHECKSIGADD`).
 - **P2ST witness and limit alignment**:
-  - enforces a 10,000-byte maximum script size and a 10,000-byte maximum stack element size (replacing Tapscript's 520-byte element limit and unbounded script size), while keeping the 1,000-element stack + altstack limit;
+  - enforces a 10,000-byte maximum script size and retains the pre-Taproot 520-byte maximum stack element size (unconditionally enforced before `OP_SUCCESSx` decoding by [BIP-P2ST]), while keeping the 1,000-element stack + altstack limit;
   - omits Taproot annex and leaf version handling [^1].
 - **Redefined Decaf448 signature opcodes**:
   - `OP_SUCCESS232` (`0xE8`) $\rightarrow$ `OP_CHECK448SIG`
@@ -42,13 +42,13 @@ LeafScript applies exclusively to valid [BIP-P2ST] (SegWit version 2, 32-byte wi
 
   These opcodes mirror [BIP-342]'s `OP_CHECKSIG*` semantics for 56-byte public keys and 112- or 113-byte signatures as specified in [BIP-Schnorr448], preserving batch verifiability and unknown public key types for future soft forks [^3].
 - **Common signature message**: reuses [BIP-341] `SigMsg(hash_type, 1)` with `annex_present = 0` and a 37-byte extension `scriptleaf_hash || key_version || codesep_pos`, setting `key_version = 0x00` for [BIP-340] opcodes and `key_version = 0x01` for [BIP-Schnorr448] opcodes [^4].
-- **Sigops budget**: retains [BIP-342]'s witness-weighted budget (`50 + serialized_witness_size`), deducting `50` per non-empty [BIP-340] signature check and `100` per non-empty [BIP-Schnorr448] signature check [^5].
+- **Sigops budget**: retains [BIP-342]'s per-input execution budget (`50 + serialized_witness_size`), deducting `50` per non-empty [BIP-340] signature check and `100` per non-empty [BIP-Schnorr448] signature check, without altering [BIP-141] transaction weight, block weight, or the SegWit witness discount [^5].
 
 # Rationale
 
-[^1]: Alignment with P2ST Witness Layout and Limits.
+[^1]: Alignment with P2ST Witness Layout and Pre-Taproot Limits.
 
-Because [BIP-P2ST] enforces the 10,000-byte witness element and script size bounds *before* entering script decoding, remaining `OP_SUCCESSx` opcodes cannot bypass witness size limits (fixing Taproot's unbounded-element `OP_SUCCESSx` bug). Raising LeafScript's stack element limit from 520 bytes to 10,000 bytes matches P2ST's witness limit so future soft forks can verify large cryptographic objects (such as hash-based post-quantum signatures) without overriding element limits. Removing the annex and leaf version eliminates unused validation branches and matches P2ST's commitment structure.
+Because [BIP-P2ST] enforces the 10,000-byte witness script limit and the 520-byte witness stack element limit *before* entering script decoding, remaining `OP_SUCCESSx` opcodes cannot bypass these limits (fixing Taproot's unbounded-element `OP_SUCCESSx` bug). Retaining the pre-Taproot 520-byte stack element limit throughout LeafScript execution avoids oversized data-push elements and preserves [BIP-342]'s hashing-opcode CPU cost bound, while comfortably fitting [BIP-340] (32-byte keys, 64/65-byte signatures) and [BIP-Schnorr448] (56-byte keys, 112/113-byte signatures). Removing the annex and leaf version eliminates unused validation branches and matches P2ST's commitment structure.
 
 [^2]: Choice of Opcodes `0xE8`, `0xE9`, and `0xEA`.
 
@@ -69,9 +69,9 @@ Using dedicated opcodes rather than overloading `OP_CHECKSIG*` with 56-byte unkn
 
 Reusing [BIP-341]'s `SigMsg` and `hash_TapSighash` (epoch `0x00`) preserves transaction-wide sub-hash caching (`sha_prevouts`, `sha_amounts`, `sha_scriptpubkeys`, `sha_sequences`, `sha_outputs`) across P2TR and P2ST inputs and avoids unnecessary tag proliferation. Cross-output replay between P2TR and P2ST is impossible because `SigMsg` unconditionally commits to the spent `scriptPubKey` (`OP_2` vs. `OP_1`, both 35 bytes when serialized in `CTxOut`) and the extension commits to `scriptleaf_hash` (tagged `"ScriptLeaf"`) rather than `tapleaf_hash` (tagged `"TapLeaf"`). Setting `key_version = 0x01` for `OP_CHECK448SIG*` provides additional domain separation from `key_version = 0x00` [BIP-340] checks.
 
-[^5]: Sigops Budget Weight of `100` for Decaf448.
+[^5]: Sigops Budget Cost of `100` for Decaf448 and Unchanged Transaction Weight.
 
-Decaf448 operates over a 448-bit prime field and 446-bit scalars, making individual verification roughly 2–4× more computationally expensive than `secp256k1`. Charging `100` budget units (twice [BIP-342]'s `50`) cuts worst-case block verification work in half while remaining strictly below a single Schnorr448 signature's serialized witness size (`113` or `114` bytes including its `CompactSize` prefix). Thus, regular single-key, threshold, and even key-reusing witnesses are never constrained by the sigops budget — preserving the exact invariant established in [BIP-342].
+Decaf448 operates over a 448-bit prime field and 446-bit scalars, making individual verification roughly 2–4× more computationally expensive than `secp256k1`. Charging `100` budget units (twice [BIP-342]'s `50`) cuts worst-case block verification work in half while remaining strictly below a single Schnorr448 signature's serialized witness size (`113` or `114` bytes including its `CompactSize` prefix). Thus, regular single-key, threshold, and even key-reusing witnesses are never constrained by the sigops budget — preserving the exact invariant established in [BIP-342]. Crucially, as in [BIP-342], this per-input sigops budget is solely a script-validation pass/fail bound: LeafScript sigops do not count toward the [BIP-141] block-wide 80,000 sigop limit and do not alter [BIP-141] transaction weight, block weight, or the 4:1 SegWit witness discount.
 
 # Specification
 
@@ -79,7 +79,7 @@ Decaf448 operates over a 448-bit prime field and 446-bit scalars, making individ
 
 - *Fail*: abort script execution and reject the transaction input.
 - *Succeed*: terminate script validation and accept the transaction input.
-- *LeafScript*: the witness script `S`, initial witness stack `W`, scriptleaf hash `scriptleaf_hash` ($k_1 = \mathtt{hash}_{\text{ScriptLeaf}}(\mathtt{compactSize}(S) \parallel S)$), and total serialized input witness byte length `w_len` (including the `CompactSize` witness item count prefix) produced by [BIP-P2ST] validation.
+- *LeafScript*: the witness script `S`, initial witness stack `W`, scriptleaf hash `scriptleaf_hash` ($k_1 = \mathtt{hash}_{\text{ScriptLeaf}}(\mathtt{compactSize}(S) \parallel S)$), and total serialized input witness byte length `w_len` (including the witness item count and per-item `CompactSize` prefixes) produced by [BIP-P2ST] validation.
 - `Verify340`: `Verify` as specified in [BIP-340].
 - `Verify448`: `Verify` as specified in [BIP-Schnorr448].
 
@@ -101,10 +101,10 @@ The remaining `OP_SUCCESSx` opcode numbers in LeafScript are:
 ## Resource Limits
 
 - **Script size**: at most `10000` bytes (enforced by [BIP-P2ST] prior to LeafScript decoding).
-- **Stack element size**: at most `10000` bytes for every element in the initial stack, in push opcodes, and on the stack or altstack after every executed opcode.
+- **Stack element size**: at most `520` bytes for every element in the initial stack (enforced unconditionally by [BIP-P2ST] prior to LeafScript decoding), in push opcodes (including in unexecuted branches), and on the stack or altstack after every executed opcode.
 - **Stack + altstack count**: at most `1000` combined elements initially and after every executed opcode.
 - **Non-push opcode count**: no separate limit (implicitly bounded by the 10,000-byte script size limit).
-- **Sigops budget**: initialized to `B = 50 + w_len`; each executed `OP_CHECKSIG`, `OP_CHECKSIGVERIFY`, or `OP_CHECKSIGADD` with a non-empty signature decrements `B` by `50`; each executed `OP_CHECK448SIG`, `OP_CHECK448SIGVERIFY`, or `OP_CHECK448SIGADD` with a non-empty signature decrements `B` by `100`; if `B < 0`, validation fails immediately.
+- **Sigops budget**: initialized to `B = 50 + w_len`; each executed `OP_CHECKSIG`, `OP_CHECKSIGVERIFY`, or `OP_CHECKSIGADD` with a non-empty signature decrements `B` by `50`; each executed `OP_CHECK448SIG`, `OP_CHECK448SIGVERIFY`, or `OP_CHECK448SIGADD` with a non-empty signature decrements `B` by `100`; if `B < 0`, validation fails immediately. LeafScript sigops do not count toward the [BIP-141] block-wide 80,000 sigop limit and do not modify [BIP-141] transaction or block weight calculations.
 
 ## Signature Message
 
@@ -123,14 +123,15 @@ where:
 Validation of a LeafScript `S` with initial stack `W`, scriptleaf hash `scriptleaf_hash`, and serialized witness length `w_len` proceeds as follows:
 - Decode `S` sequentially into opcodes `O[0..m-1]`. If any opcode belongs to the remaining `OP_SUCCESSx` set, succeed immediately (even if later bytes in `S` would fail to decode). Otherwise, if any push opcode extends past the end of `S`, fail.
 - Fail if `W` contains more than `1000` elements. Initialize sigops budget `B = 50 + w_len`, `codesep_pos = 0xFFFFFFFF`, and empty `altstack`.
-- Execute `O[0..m-1]` under [BIP-342] rules (with `MINIMALIF`, disabled `OP_CHECKMULTISIG`/`OP_CHECKMULTISIGVERIFY`, `OP_CHECKSIG*` using `LeafSigMsg` with `key_version = 0x00`, and `OP_CHECK448SIG*` evaluated by Algorithm C below). After each executed opcode, fail if total elements across `W` and `altstack` exceed `1000` or any element exceeds `10000` bytes.
+- Execute `O[0..m-1]` under [BIP-342] rules (with `MINIMALIF`, disabled `OP_CHECKMULTISIG`/`OP_CHECKMULTISIGVERIFY`, push opcodes limited to `520` bytes even in unexecuted branches, `OP_CHECKSIG*` using `LeafSigMsg` with `key_version = 0x00`, and `OP_CHECK448SIG*` evaluated by Algorithm C below). After each executed opcode, fail if total elements across `W` and `altstack` exceed `1000` or any element exceeds `520` bytes.
 - After execution completes, fail if any conditional block remains unclosed or if `W` does not contain exactly one element evaluating to true under `CastToBool()`. Otherwise succeed.
 
 In Donald Knuth’s pseudocode,
 ```
 Algorithm L (LeafScript Validation). Given script S, initial stack W,
 scriptleaf_hash, and serialized witness byte length w_len (having already
-passed BIP-P2ST Merkle and 10000-byte witness bounds checks).
+passed BIP-P2ST Merkle, 10000-byte script, and 520-byte witness element
+bounds checks).
 
 L1. [Decode and check OP_SUCCESSx.]
     Scan S sequentially, decoding opcodes O[0], O[1], ...:
@@ -149,6 +150,7 @@ L2. [Initialize execution state.]
 L3. [Execute next opcode.]
     If i = m, go to L5;
     Set op <- O[i];
+    If op is a push opcode with payload > 520 bytes, return FAIL;
     If op is inside an unexecuted conditional branch:
         Handle conditional nesting and unexecuted-branch rules per BIP-342;
         Set i <- i + 1 and go to L3.
@@ -172,7 +174,7 @@ L3. [Execute next opcode.]
 L4. [Enforce post-opcode resource limits.]
     If len(W) + len(alt) > 1000, return FAIL;
     For each element x in W or alt:
-        If byte_size(x) > 10000, return FAIL;
+        If byte_size(x) > 520, return FAIL;
     Set i <- i + 1 and go to L3.
 
 L5. [Final stack check.]
@@ -255,7 +257,7 @@ In case of any inconsistencies or ambivalence, the pseudocode description takes 
 
 # Backward Compatibility
 
-This proposal is a soft fork scoped strictly to SegWit version 2 ([BIP-P2ST]) outputs, which are unencumbered (anyone-can-spend) under prior consensus rules. It does not alter legacy scripts, SegWit version 0 scripts, or SegWit version 1 Taproot/Tapscript ([BIP-341], [BIP-342]) consensus validation.
+This proposal is a soft fork scoped strictly to SegWit version 2 ([BIP-P2ST]) outputs, which are unencumbered (anyone-can-spend) under prior consensus rules. It does not alter legacy scripts, SegWit version 0 scripts, or SegWit version 1 Taproot/Tapscript ([BIP-341], [BIP-342]) consensus validation, and leaves [BIP-141] transaction weight, block weight, and the SegWit witness discount completely unchanged.
 
 # Reference Implementation
 
