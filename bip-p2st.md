@@ -20,9 +20,9 @@ The standard proposes a new Bitcoin transaction sciptPubkey output format named 
 Concerns regarding low security of 256-bit elliptical curves has become a recent folklore. While no proofs or evidences of reduced ECC security are publicly known (at the time of writing), there is a clear market demand and an emerging consensus for enhancing the security of Bitcoin cryptography at least in part which keeps advantages of P2TR addresses and at the same time avoids public key exposure at the script output level.
 
 Existing proposal for P2MR outputs [BIP-360] is suboptimal: 
-- it does not allow trivial addition of hash-based signature due to a kept 520 limit for witness stack elements;
-- it does not address known Taproot bug in unlimited witness element size if an `OP_SUCCESSx` opcode is used in a witness script, making output anyone-can-spend;
-- it keeps unnecessary annex and leaf version byte, increasing algorithmic complexity of the verification and making formal verification more challenging.
+- it does not restore pre-Taproot witness script size limit (10000 bytes) and does not address known Taproot bug in unlimited witness element size if an `OP_SUCCESSx` opcode is used in a witness script, making output anyone-can-spend;
+- it keeps unnecessary annex and leaf version byte, increasing algorithmic complexity of the verification and making formal verification more challenging;
+- it stays coupled to [BIP-342] Tapscript without adopting a modular default scripting layer ([BIP-LeafScript]).
 
 Our proposal pursues the following goals:
 - protect potentially sensitive public key information from ahead-of-spent unnecessary exposure in blockchain by hiding them behind hashes, but keeping other P2TR benefits;
@@ -35,41 +35,58 @@ This proposal defines:
 - A new scriptPubkey format in transaction output using SegWit version 2, activating new set of rules for the witness verification.
 - New witness structure for spending the output:
   - removing support for annex [^1];
-  - restoring pre-Taproot script size limit, removing Taproot bug on the check of witness element size, and adjusting the witness element max size to fit the hash-based signatures [^2];
+  - restoring pre-Taproot witness script size (10000 bytes) and witness stack element size (520 bytes) limits, removing Taproot bug on bypassing the witness element size check via `OP_SUCCESSx` [^2];
+  - reducing the length of merkle path for the selected script leaf from 128 levels (4096 bytes) to 64 levels (2048 bytes) [^6];
   - replacing control block witness element with a simple Merkle path proof;
   - getting rid of unnecessary leaf version byte [^3].
 
-By default, the proposal assumes use of [BIP-342]-defined script validation rules, which also includes [BIP-340] Schnorr signatures and x-only Secp256k1 public keys. These rules may be optionally extended by additional opcodes, including new cryptographic primitives, defined in other or future BIP(s) [^4].
+By default, the proposal uses [BIP-LeafScript]-defined script validation rules (adapting [BIP-342] Tapscript to P2ST and supporting both [BIP-340] `secp256k1` and [BIP-Schnorr448] Decaf448 Schnorr signatures). These rules may be optionally extended by additional opcodes, including new cryptographic primitives, defined in other or future BIP(s) [^4].
 
 Non-consensus parts used for working with P2ST outputs (address format, BIP32 derivation etc) should be defined in a dedicated separate BIP(s) [^5].
 
 # Rationale
 
-[^1]: Removal of Annex.
+[^1]: [Removal of Annex](#removal-of-annex).
+
+## Removal of Annex
 
 Annex, introduced in Taproot soft fork [BIP-341] is the last optional element in witness stack participating (unlike the rest of witness stack) in signed transaction data. It never had a defined consensus role; transactions having annex are not relayed since they do not match standardness rules. At the same time annex adds unnecessary validation complexity and imposes rules on first bytes of last stack element, which does not compose easily with additional signing schemes, such as SHRINCS. Removing annex does not invalidates or disrupts any of existing wallet or other software functionality and allows to reduce complexity of validation rules and their implementation; as well as improve composability with new and future signature schemes.
 
-[^2]: Restoring Script Size Limits.
+[^2]: [Restoring Pre-Taproot Script and Witness Element Size Limits](#restoring-pre-taproot-script-and-witness-element-size-limits).
 
-Taproot had removed previously-existing restrictions (10000 bytes) on witness script length and a maximal witness element size (520 bytes) if witness script contains any of `OP_SUCCESSx` opcodes. The removal of restrictions never had a known use case for financial transactions, nor it can’t be used for hash-based signatures, since presence of `OP_SUCCESSx` makes the output anyone-can-spend.
+## Restoring Pre-Taproot Script and Witness Element Size Limits
 
-The proposal restores 10000 bytes witness script limit, plus unconditionally increases the size of witness stack elements to the same limit (10000 bytes per element), since hash-based signatures and keys may significantly exceed 520 bytes, but are still under 10000 bytes in the worst-case scenario [BIP-SHRINCS].
+Taproot had removed previously-existing restrictions (10000 bytes) on witness script length and allowed a witness script containing any `OP_SUCCESSx` opcode to bypass the maximal witness stack element size (520 bytes). The removal of these restrictions never had a known use case for financial transactions, while permitting oversized arbitrary data in witness stack elements.
 
-[^3]: Removing Leaf Version.
+The proposal unconditionally restores both pre-Taproot limits before script decoding: 10000 bytes for the witness script and 520 bytes for every witness stack element passed to script execution. This closes Taproot's `OP_SUCCESSx` witness-size bypass, leaves [BIP-141] transaction weight and witness discount rules unchanged, and easily accommodates both [BIP-340] and [BIP-Schnorr448] keys and signatures.
+
+[^3]: [Removing Leaf Version](#removing-leaf-version).
+
+##  Removing Leaf Version
 
 Leaf version byte, a part of Taproot Control Block, was introduced in [BIP-341] to allow future upgrades for TapScript [BIP-342]. It have never been used for this purpose. While in Taproot it was bitwise combined with a binary flag indicating X-only output public key parity, in P2ST it will occupy a dedicated byte serving no other purpose.
 
-The main argument against a dedicated leaf version byte is the fact that the same upgrade functionality and optionality can be achieved without it. Tapscript [BIP-342] defines a set of `OP_SUCCESSx` opcodes, which may be repurposed to indicate a future script versions and switch Bitcoin script execution modes, when needed -- saving a byte of onchain data before that time.
+The main argument against a dedicated leaf version byte is the fact that the same upgrade functionality and optionality can be achieved without it. [BIP-LeafScript] (inheriting from [BIP-342] Tapscript) retains a set of `OP_SUCCESSx` opcodes, which may be repurposed to indicate future script versions and switch Bitcoin script execution modes, when needed -- saving a byte of onchain data before that time.
 
 Removing leaf version also allows to remove unnecessary algorithmic and code complexity and logical branches, simplifying audit and formal verification.
 
-[^4]: Deferring Script Validation Rules
+[^4]: [Deferring Script Validation Rules](#deferring-script-validation-rules).
+
+## Deferring Script Validation Rules
 
 We would like to make the process of a soft fork to be modular and configurable, which should avoid bike-shedding and structure the discourse in some algorithmic way. Splitting details of new cryptography and op-codes from overall output and input structure helps to achieve this goals, and makes this proposal composable with different approaches to it, no matter which one would be chosen at the end of the days.
 
-[^5]: Deferring Non-Consensus Specs to a Dedicated BIP
+[^5]: [Deferring Non-Consensus Specs to a Dedicated BIP](#deferring-non-consensus-specs-to-a-dedicated-bip).
+
+## Deferring Non-Consensus Specs to a Dedicated BIP
 
 Separating consensus- and non-consensus changes into independent BIPs allows to make security-crucial consensus part easy to read, review and formally verify; avoiding unnecessary clutter and bikeshedding over non-critical parameters.
+
+[^6]: [Reducing Maximal Merkle Path Length](#reducing-maximal-merkle-path-length).
+
+## Reducing Maximal Merkle Path Length
+
+Taproot had defined the number of leaf scripts in the taproot tree to be bounded by 2^128, which corresponds to a maximal Merkle path length of 128 levels (4096 bytes). This proposal reduces the maximal Merkle path length to 64 levels (2048 bytes), which is sufficient for most practical use cases and reduces the risk of denial-of-service attacks. The reason is that generating more than 2^64 individual scripts is non-realistic for a modern computer (both in terms of memory and storage capacity and amount of computations required).
 
 # Specification
 
@@ -94,34 +111,37 @@ where:
 
 The following algorithm defines script validation rules, applied to a transaction input spending previous P2ST output:
 
-- Fail and terminate if witness stack has less than 2 elements, or the size of any of its elements is greater than 10000;
+- Fail and terminate if witness stack has less than 2 elements;
 - Name the top witness stack element `script` and remove it from the stack;
 - Name the next top witness stack element `merkle_path` and remove it from the stack;
+- Fail and terminate if `script` is larger than 10000 bytes or any of the remaining witness stack elements is larger than 520 bytes;
 - Let `l` be a byte length of `merkle_path`;
-- If `l` is not a multiplicative of 32; fail and terminate;
+- If `l > 2048` (more than 128 Merkle levels) or `l` is not a multiple of 32, fail and terminate;
 - Split `merkle_path` into 32-byte long element vector `M`;
 - Let $k = \mathtt{hash}_{ScriptLeaf}(\mathtt{concat}(\mathtt{compact\_size}(script), script))$; also call it the _scriptleaf hash_.
 - For m in M,
   - If $k < m$, set $k = \mathtt{hash}_{ScriptBranch}(\mathtt{concat}(k, m))$
   - Else set $k = \mathtt{hash}_{ScriptBranch}(\mathtt{concat}(m, k))$
 - If $k \neq STHash$, fail and terminate;
-- Execute script, according to [BIP-342]-defined script validation rules and other additional standards selected for a soft-fork activation [^4].
+- Execute `script` with the remaining witness stack, according to [BIP-LeafScript]-defined script validation rules and other additional standards selected for a soft-fork activation [^4].
 
 In Donald Knuth’s pseudocode,
 ```
-Given a witness stack W of length n.
+Given a witness stack W of length n; 
+defining `return FAIL` to fail and terminate script execution.
 
-S1. [Bounds checks.] 
-    If n < 2, return FAIL;
-    For w in W, If byte_size(w) > 10000, return FAIL;
-
-S2. [Initialization.] 
+S1. [Initialization.] 
+    If n < 2, return FAIL,
     Set S <- pop(W),
     Set MP <- pop(W),
     Set l <- byte_size(MP).
 
+S2. [Bounds checks.] 
+    If byte_size(S) > 10000, return FAIL,
+    For w in W, If byte_size(w) > 520, return FAIL,
+    If l > 2048 or l % 32 =/= 0, return FAIL.
+
 S3. [Split Merkle Path.] 
-    If l % 32 =/= 0, return FAIL;
     Set M <- split(MP, 32).
 
 S4. [Initialize first hash.]
@@ -134,16 +154,16 @@ S5. [Compute the hashes through the Merkle Tree.]
         Set k[j] = hash("ScriptBranch", lexOrder(k[j-1], X)).
 
 S6. [Compare root hash commitment.]
-    If k[j] != STHash, return FAIL
+    If k[j] != STHash, return FAIL.
 
-[Process to script execution].
+[Proceed to LeafScript execution per BIP-LeafScript].
 ```
 
 In case of any inconsistencies or ambivalence, the pseudocode description takes precedence over an informal specification.
 
 # Backward Compatibility
 
-This proposal is a soft fork, containing set of spending rules applied to the previously anyone-can-spend SegWit v2 outputs.
+This proposal is a soft fork, containing set of spending rules applied to the previously anyone-can-spend SegWit v2 outputs. It introduces no changes to [BIP-141] transaction weight, block weight, or the SegWit witness discount.
 
 # Reference Implementation
 
@@ -167,4 +187,5 @@ No LLM (so-called “AI” or “SI”) assistants were used in preparing or wor
 [BIP-341]: https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki
 [BIP-342]: https://github.com/bitcoin/bips/blob/master/bip-0342.mediawiki
 [BIP-360]: https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki
-[BIP-SCHRINCS]: https://github.com/SHRINCS/bips/blob/7bfbd444c4dd8b3899413509b4c0fec5a5c3a1de/bip-XXXX.md#overview
+[BIP-LeafScript]: ./bip-leafscript.md
+[BIP-Schnorr448]: ./bip-schnorr448.md
