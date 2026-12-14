@@ -15,7 +15,7 @@ This standard specifies the consensus-critical encoding and verification rules f
 
 # Motivation
 
-[BIP-340] standardized 64-byte Schnorr signatures over `secp256k1`, bringing provable strong unforgeability (SUF-CMA), non-malleability, linearity, and exact batch verification to Bitcoin. However, `secp256k1` offers approximately 128-bit classical discrete-logarithm security, and there is growing demand for a higher-margin elliptic curve primitive usable inside modular output types such as [BIP-P2ST] with [BIP-LeafScript].
+[BIP-340] standardized 64-byte Schnorr signatures over `secp256k1`, bringing provable strong unforgeability (SUF-CMA), non-malleability, linearity, and probabilistic batch verification to Bitcoin. However, `secp256k1` offers approximately 128-bit classical discrete-logarithm security, and there is growing demand for a higher-margin elliptic curve primitive usable inside modular output types such as [BIP-P2ST] with [BIP-LeafScript].
 
 Directly adopting Ed448 ([RFC-8032]) is poorly suited for consensus verification:
 - `edwards448` has cofactor 4, causing subtle divergence between cofactored and cofactorless verification equations and complicating batch verification;
@@ -26,7 +26,7 @@ Separating consensus verification from non-consensus key generation and signing 
 
 This proposal pursues the following goals:
 - specify signature verification completely at the byte level so no consensus split between verifiers is possible;
-- preserve every algebraic benefit of [BIP-340] Schnorr verification (provable SUF-CMA security, non-malleability, linearity, and exact batch verification);
+- preserve every algebraic benefit of [BIP-340] Schnorr verification (provable SUF-CMA security, non-malleability, linearity, and probabilistic batch verification);
 - upgrade elliptic-curve discrete logarithm hardness to the ~223-bit classical security level of `edwards448` ([RFC-7748]);
 - build strictly on the [RFC-9496] Decaf448 prime-order group with unique, canonical 56-byte encodings, eliminating cofactor pitfalls and implicit Y-coordinate parity rules.
 
@@ -38,7 +38,7 @@ This proposal defines exclusively the consensus verification layer:
 - **Full canonical group elements without parity rules**: unlike [BIP-340]'s x-only `secp256k1` encoding, every Decaf448 element has a single canonical 56-byte encoding, removing implicit Y-coordinate lifting and parity ambiguity from verification [^3].
 - **Tagged SHA-256 with 112-byte challenge expansion**: reuses [BIP-340] tagged SHA-256 (`SHA256(SHA256(tag) || SHA256(tag) || x)`) in counter mode with the single consensus tag `"decaf448/schnorr/challenge"`, expanding to 112 bytes before reduction modulo $\ell$ so modular-reduction bias is strictly negligible ($< 2^{-452}$) [^4].
 - **Strict canonicality and non-identity rules**: verification rejects any non-canonical encoding of $P$, $R$, or $s$, and rejects the identity element $\mathcal{I}$ in both $P$ and $R$ [^5].
-- **Exact prime-order batch verification**: prime-order group semantics guarantee that randomized multi-scalar batch verification agrees with individual verification up to negligible soundness error ($\le 1/\ell < 2^{-445}$) with zero cofactor disagreement [^6].
+- **Prime-order batch verification**: prime-order group semantics guarantee that multi-scalar batch verification of a fixed batch with independent uniform nonzero random weights after the first agrees with individual verification up to negligible soundness error ($\le 1/(\ell-1) < 2^{-445}$) with zero cofactor disagreement [^6].
 
 Non-consensus parts (secret key generation, public key derivation, default hedged signing, and application guidelines) are specified separately in [BIP-Schnorr448Util] [^7].
 
@@ -74,11 +74,11 @@ Reusing [BIP-340]'s tagged SHA-256 avoids introducing a new hash family into Bit
 
 Accepting the identity element $\mathcal{I}$ (`0x00` repeated 56 times) as a public key would allow trivial forgery for any message, since $s \cdot G = R + e \cdot \mathcal{I}$ reduces to $s \cdot G = R$ independent of any secret key. Rejecting $R = \mathcal{I}$ aligns verification with [BIP-340]'s non-infinite $R$ requirement and with non-zero nonce invariants across single-signer and multiparty protocols, ensuring a single strict rule across parsers and verifiers. Rejecting non-canonical field encodings ($\ge p$, odd LSB, or non-square per [RFC-9496] §5.3.1) and non-canonical scalars ($s \ge \ell$) guarantees non-malleability and exact byte-level consensus agreement.
 
-[^6]: [Exact Prime-Order Batch Verification](#exact-prime-order-batch-verification).
+[^6]: [Prime-Order Batch Verification](#prime-order-batch-verification).
 
-## Exact Prime-Order Batch Verification
+## Prime-Order Batch Verification
 
-Because every decodable Decaf448 element lies in the prime-order group of order $\ell$, random linear combinations of verification equations cannot hide torsion components. If all individual signatures pass `Verify`, `BatchVerify` always succeeds; if at least one signature is invalid, `BatchVerify` succeeds only with negligible probability ($\le 1/\ell < 2^{-445}$ for uniform weights in $[1, \ell - 1]$), preventing consensus splits between batching and non-batching nodes.
+Because every decodable Decaf448 element lies in the prime-order group of order $\ell$, random linear combinations of verification equations cannot hide torsion components. If all individual signatures pass `Verify`, `BatchVerify` always succeeds; if at least one signature is invalid, `BatchVerify` succeeds only with negligible probability ($\le 1/(\ell-1) < 2^{-445}$ for a fixed batch with independent uniform weights after the first in $[1, \ell - 1]$). With all other weights fixed, at most one of the $\ell-1$ choices for the weight of a nonzero error term can cancel the sum. If only the first equation fails, rejection is certain.
 
 [^7]: [Separating Consensus Verification from Signing Utilities](#separating-consensus-verification-from-signing-utilities).
 
@@ -165,12 +165,14 @@ Because `encode(decode(r)) = r` for every canonical [RFC-9496] Section 5.3 encod
 
 ## Batch Verification
 
-`Algorithm B` is an optional, consensus-equivalent verifier optimization for checking $u \ge 1$ signatures jointly. Consensus validity remains defined solely by `Algorithm V`.
+`Algorithm B` is an optional preliminary check for checking $u \ge 1$ signatures jointly. Consensus validity remains defined solely by `Algorithm V`. Every required signature MUST pass `Algorithm V` individually for consensus acceptance.
 
 Given $u \ge 1$ tuples `(pk[i], m[i], sig[i])` for $i = 1, \dots, u$:
-- Generate $u - 1$ uniformly random scalars $a_2, \dots, a_u \in [1, \ell - 1]$ (setting $a_1 = 1$) that are unpredictable to any attacker constructing the batch — using either fresh randomness or a CSPRNG seeded by a cryptographic hash of all inputs (length-prefixing each `m[i]` to avoid framing ambiguity). For example, an implementation may seed ChaCha20 ([RFC-8439]) with a SHA-256 hash of all length-prefixed inputs and rejection-sample 56-byte little-endian integers (clearing the top two bits) until each lies in $[1, \ell - 1]$; the choice of CSPRNG is an implementation detail and not fixed by consensus.
+- Fix the entire ordered batch before sampling. Set $a_1 = 1$ and generate $a_2, \dots, a_u \in [1, \ell - 1]$ using fresh independent cryptographically secure randomness or the deterministic procedure below. Discard the weights if any input or its position changes.
 - For each $i \in \{1, \dots, u\}$, strictly validate lengths, decode non-identity `P[i]` and `R[i]`, parse canonical `s[i] < l`, and compute `e[i]`.
 - Check the combined equation $\left(\sum_{i=1}^u a_i s_i \bmod \ell\right) \cdot G = \sum_{i=1}^u a_i \cdot R_i + \sum_{i=1}^u (a_i e_i \bmod \ell) \cdot P_i$ using Decaf448 group equality.
+
+For deterministic weights, use `hash("decaf448/schnorr/batch", CompactSize(u) || concat_i(pk[i] || CompactSize(byte_size(m[i])) || m[i] || sig[i]))` in tuple order as the ChaCha20 key ([RFC-8439], 12-byte zero nonce, initial counter zero). In either mode, read consecutive 56-byte draws, clear the top two bits of the last byte, decode little-endian and reject draws outside $[1, \ell-1]$. On stream exhaustion, before counter wraparound or on randomness failure, use Algorithm V directly.
 
 In Donald Knuth’s pseudocode,
 ```
@@ -180,7 +182,7 @@ B1. [Check count and sample weights.]
     If u < 1, return FAIL;
     Set a[1] <- 1;
     For i <- 2, ..., u:
-        Sample uniform scalar a[i] in [1, l - 1] unpredictable to attackers.
+        Sample a[i] in [1, l - 1] by rejection sampling in the selected mode above.
 
 B2. [Decode and validate every tuple.]
     For i <- 1, ..., u:
@@ -204,7 +206,7 @@ B4. [Check combined group equation.]
     Return SUCCESS.
 ```
 
-If every tuple passes `Algorithm V`, `Algorithm B` always returns `SUCCESS`. If at least one tuple fails `Algorithm V`, `Algorithm B` returns `SUCCESS` with probability at most $1/\ell < 2^{-445}$.
+If every tuple passes `Algorithm V`, `Algorithm B` always returns `SUCCESS`. For independent uniform nonzero random weights after the first, if at least one tuple in a fixed batch fails `Algorithm V`, `Algorithm B` returns `SUCCESS` with probability at most $1/(\ell-1) < 2^{-445}$. Deterministic weights are fixed by a 256-bit seed. Their soundness depends on computational assumptions about the hash and ChaCha20 and must account for repeated trials. The statistical bound does not apply.
 
 In case of any inconsistencies or ambivalence, the pseudocode description takes precedence over an informal specification.
 
