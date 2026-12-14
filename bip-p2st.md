@@ -107,6 +107,8 @@ where:
 - `OP_2` indicates SegWit version 2 and corresponds to byte value `0x52`;
 - `<STHash>` is the 32-byte Merkle root of the tagged script tree
 
+Only native outputs are covered. All [BIP-141] preconditions remain in force, including an empty `scriptSig` for native spends. P2SH-wrapped witness programs receive no P2ST version.
+
 ## Script Validation Algorithm
 
 The following algorithm defines script validation rules, applied to a transaction input spending previous P2ST output:
@@ -117,8 +119,8 @@ The following algorithm defines script validation rules, applied to a transactio
 - Fail and terminate if `script` is larger than 10000 bytes or any of the remaining witness stack elements is larger than 520 bytes;
 - Let `l` be a byte length of `merkle_path`;
 - If `l > 2048` (more than 64 Merkle levels) or `l` is not a multiple of 32, fail and terminate;
-- Split `merkle_path` into 32-byte long element vector `M`;
-- Let $k = \mathtt{hash}_{ScriptLeaf}(\mathtt{concat}(\mathtt{compact\_size}(script), script))$; also call it the _scriptleaf hash_.
+- Split `merkle_path` into 32-byte long element stack (FIFO) `M` in wire order (a single leaf gives an empty path);
+- Let $k = \mathtt{hash}_{ScriptLeaf}(\mathtt{concat}(\mathtt{compact\_size}(\mathtt{byte\_size}(script)), script))$; also call it the _scriptleaf hash_.
 - For m in M,
   - If $k < m$, set $k = \mathtt{hash}_{ScriptBranch}(\mathtt{concat}(k, m))$
   - Else set $k = \mathtt{hash}_{ScriptBranch}(\mathtt{concat}(m, k))$
@@ -127,8 +129,10 @@ The following algorithm defines script validation rules, applied to a transactio
 
 In Donald Knuth’s pseudocode,
 ```
-Given a witness stack W of length n; 
-defining `return FAIL` to fail and terminate script execution.
+Given a witness stack W of length n;
+defining `return FAIL` to fail and terminate script execution;
+with `hash` defined as [BIP-341] tagged SHA-256 over the concatenated arguments;
+`lex_order` defined as concatenation of the two raw digests in ascending unsigned bytewise order.
 
 S1. [Initialization.] 
     If n < 2, return FAIL,
@@ -141,17 +145,17 @@ S2. [Bounds checks.]
     For w in W, If byte_size(w) > 520, return FAIL,
     If l > 2048 or l % 32 =/= 0, return FAIL.
 
-S3. [Split Merkle Path.] 
+S3. [Split Merkle Path into FIFO stack.] 
     Set M <- split(MP, 32).
 
 S4. [Initialize first hash.]
     Set j <- 1,
-    Set k[j] <- hash("ScriptLeaf", compactSize(S), S).
+    Set k[j] <- hash("ScriptLeaf", compact_size(byte_size(S)), S).
 
 S5. [Compute the hashes through the Merkle Tree.] 
     While X <- pop(M),
         Set j <- j + 1,
-        Set k[j] = hash("ScriptBranch", lexOrder(k[j-1], X)).
+        Set k[j] = hash("ScriptBranch", lex_order(k[j-1], X)).
 
 S6. [Compare root hash commitment.]
     If k[j] != STHash, return FAIL.
