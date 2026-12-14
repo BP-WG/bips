@@ -12,7 +12,7 @@ Requires: 8, 54
 
 # Abstract
 
-This standard specifies **Golditree**, a bundled miner-activated soft-fork (MASF) deployment that atomically activates four consensus specifications on Bitcoin: [BIP-54] (Consensus Cleanup), [BIP-P2ST] (SegWit version 2 Pay-to-Script-Tree outputs), [BIP-LeafScript] (P2ST script validation and Decaf448 signature opcodes), and [BIP-Schnorr448SF] (canonical Decaf448 Schnorr signature verification). Deployment uses [BIP-8] height-based version bits (`name = "golditree"`, `bit = 3`, `lockinontimeout = false`), locking in once at least 95% of blocks (`1,916 / 2,016`) signal within any retarget period across a 6-month signalling window (`13` retarget periods, `26,208` blocks), followed by a minimum 6-month `LOCKED_IN` grace period (`minimum_activation_height = timeoutheight + 26,208`) before all rules become `ACTIVE` simultaneously.
+This standard specifies **Golditree**, a bundled miner-activated soft-fork (MASF) deployment that atomically activates four consensus specifications on Bitcoin: [BIP-54] (Consensus Cleanup), [BIP-P2ST] (SegWit version 2 Pay-to-Script-Tree outputs), [BIP-LeafScript] (P2ST script validation and Decaf448 signature opcodes), and [BIP-Schnorr448SF] (canonical Decaf448 Schnorr signature verification). Deployment uses [BIP-8] height-based version bits (`name = "golditree"`, `bit = 3`, `lockinontimeout = false`), locking in once at least 95% of blocks (`1,916 / 2,016`) signal within any retarget period across a 6-month signalling window (`13` retarget periods, `26,208` blocks), followed by a minimum 26,208-block (approximately 6-month) `LOCKED_IN` grace period (`minimum_activation_height = timeoutheight + 26,208`) before all rules become `ACTIVE` simultaneously.
 
 # Motivation
 
@@ -26,16 +26,16 @@ This proposal pursues the following goals:
 - activate all four consensus specifications atomically in a single deployment;
 - require overwhelming miner readiness ($\ge 95\%$) within a focused 6-month signalling window that expires cleanly without mandatory-signalling chain-split risk;
 - anchor all state transitions to deterministic block heights rather than manipulable block timestamps;
-- guarantee at least 6 months of post-lock-in preparation time at a fixed, predictable activation height so full nodes, wallets, exchanges, and mining pools can upgrade safely.
+- guarantee at least 26,208 blocks (approximately 6 months) of post-lock-in preparation time at a fixed, predictable activation height so full nodes, wallets, exchanges, and mining pools can upgrade safely.
 
 # Design
 
 Golditree specifies the deployment and atomic enforcement of four consensus standards without modifying any of their individual validation rules:
 
 - **Atomic 4-BIP consensus bundle**: binds [BIP-54], [BIP-P2ST], [BIP-LeafScript], and [BIP-Schnorr448SF] to a single deployment state machine; non-consensus companion standards ([BIP-Schnorr448Util] and [BIP-P2STAddr]) remain outside consensus scope [^1].
-- **[BIP-8] height-based deployment with `lockinontimeout = false`**: aligns all transitions on exact `2,016`-block difficulty-retarget boundaries and transitions cleanly to `FAILED` without a `MUST_SIGNAL` phase if lock-in is not achieved [^2].
+- **[BIP-8] height-based deployment with `lockinontimeout = false`**: aligns public-chain transitions on exact `2,016`-block difficulty-retarget boundaries and transitions cleanly to `FAILED` without a `MUST_SIGNAL` phase if lock-in is not achieved [^2].
 - **95% threshold over a 6-month signalling window**: requires `threshold = 1916` signalling blocks per `2,016`-block retarget period ($\ge 95\%$) within `13` retarget periods (`26,208` blocks $\approx 182$ days) [^3].
-- **Guaranteed 6-month `LOCKED_IN` grace period**: sets `minimum_activation_height = startheight + 52416` (`timeoutheight + 26,208`), providing `13` to `25` retarget periods ($\approx 6$ to $11.5$ months) in `LOCKED_IN` and a single deterministic activation height [^4].
+- **Guaranteed 26,208-block (approximate 6 month) minimum `LOCKED_IN` grace period**: sets `minimum_activation_height = startheight + 52416` (`timeoutheight + 26,208`), providing `13` to `25` retarget periods ($\approx 6$ to $11.5$ months) in `LOCKED_IN` and a single deterministic activation height [^4].
 - **Conflict-free `nVersion` bit `3`**: signals on version bit `3` (`0x00000008`) with top bits `001`, avoiding all prior mainnet deployments and [BIP-320] general-purpose bits [^5].
 - **Mandatory `"!golditree"` `getblocktemplate` rule**: prefixes the GBT rule identifier with `'!'` per [BIP-9] because [BIP-54] constrains coinbase transaction construction [^6].
 
@@ -53,21 +53,21 @@ Pairing [BIP-54] into the same activation amortizes soft-fork deployment cost wh
 
 ## Height-Based BIP-8 Boundaries without Mandatory Signalling
 
-Using [BIP-8] block heights aligned to exact multiples of `2,016` makes every state transition deterministic, immediately legible from chain height, and immune to block timestamp variance or manipulation — directly consistent with [BIP-54]'s timewarp and Murch–Zawy timestamp hardening.
+Using [BIP-8] block heights aligned to exact multiples of `2,016` makes every state transition deterministic, determined by chain height and ancestor signalling, and immune to block timestamp variance or manipulation — directly consistent with [BIP-54]'s timewarp and Murch–Zawy timestamp hardening.
 
-Setting `lockinontimeout = false` (a pure miner-activated soft fork with no `MUST_SIGNAL` phase) ensures that if overwhelming consensus is not present, the deployment expires cleanly to `FAILED` without risking a chain split or stalling mining (a hazard demonstrated by forced-signalling proposals such as [BIP-110]). If an initial attempt times out, the community can diagnose objections and schedule a clean redeployment after a fallow period.
+Setting `lockinontimeout = false` (a pure miner-activated soft fork with no `MUST_SIGNAL` phase) ensures that if the signalling threshold is not met, the deployment expires cleanly to `FAILED` without imposing mandatory signalling (a hazard demonstrated by forced-signalling proposals such as [BIP-110]). If an initial attempt times out, the community can diagnose objections and schedule a clean redeployment after a fallow period.
 
 [^3]: [95% Threshold and 6-Month Signalling Window](#95-threshold-and-6-month-signalling-window).
 
 ## 95% Threshold and 6-Month Signalling Window
 
-Requiring `1,916` of `2,016` blocks ($\lceil 0.95 \times 2016 \rceil$, i.e. $\ge 95.04\%$) matches [BIP-9]'s conservative bar for permanent consensus changes: it confirms near-universal mining pool readiness, preserves compatibility with existing unknown-soft-fork warning thresholds, and minimizes the chance of non-upgraded miners building invalid blocks upon activation (especially critical because [BIP-54] restricts coinbase transactions).
+Requiring `1,916` of `2,016` blocks ($\lceil 0.95 \times 2016 \rceil$, i.e. $\approx 95.04\%$) matches [BIP-9]'s conservative bar for permanent consensus changes: it measures signalled mining pool readiness, preserves compatibility with existing unknown-soft-fork warning thresholds, and minimizes the chance of non-upgraded miners building invalid blocks upon activation (especially critical because [BIP-54] restricts coinbase transactions).
 
 Sizing the signalling window to `13` retarget periods (`26,208` blocks $\approx 182$ days, exactly half of [BIP-8]'s 26-period / 1-year benchmark) strikes a pragmatic balance: it is twice as long as Taproot's 3-month Speedy Trial — giving mining pools ample time to update proprietary coinbase-generation software — without leaving a stalled deployment lingering for a full year.
 
-[^4]: [Guaranteed 6-Month `LOCKED_IN` Grace Period](#guaranteed-6-month-locked_in-grace-period).
+[^4]: [Guaranteed 26,208-Block Minimum `LOCKED_IN` Grace Period](#guaranteed-26208-block-minimum-locked_in-grace-period).
 
-## Guaranteed 6-Month `LOCKED_IN` Grace Period
+## Guaranteed 26,208-Block Minimum `LOCKED_IN` Grace Period
 
 Setting `minimum_activation_height = timeoutheight + 26,208` (`startheight + 52,416`, i.e., `26` retarget periods after `startheight`) achieves two properties using strictly unmodified [BIP-8]:
 - Even if lock-in occurs on the final signalling period (`Period 13`, transitioning to `LOCKED_IN` at `timeoutheight`), the `LOCKED_IN` state lasts for `13` full retarget periods (`26,208` blocks $\approx 6$ months) before enforcement begins. If lock-in occurs earlier, `LOCKED_IN` lasts up to `25` retarget periods ($\approx 11.5$ months).
@@ -83,7 +83,7 @@ On Bitcoin mainnet, `nVersion` bit `0` was used by CSV ([BIP-68]/[BIP-112]/[BIP-
 
 ## Mandatory `"!golditree"` Prefix in `getblocktemplate`
 
-[BIP-9] stipulates that any soft fork altering block-header or coinbase construction MUST prefix its `getblocktemplate` deployment identifier with `'!'` (as done for `"!bip34"` and `"!segwit"`). Because [BIP-54] enforces `coinbase.nLockTime = height - 1` and `coinbase.nSequence != 0xFFFFFFFF` (as well as difficulty-boundary timestamp constraints), advertising `"!golditree"` in `rules` and `vbavailable` prevents older GBT clients that ignore unknown unprefixed rules from constructing invalid coinbase transactions once Golditree activates.
+[BIP-9] allows a soft fork altering block-header or coinbase construction to prefix its `getblocktemplate` deployment identifier with `'!'` (as done for `"!bip34"` and `"!segwit"`). Because [BIP-54] enforces `coinbase.nLockTime = height - 1` and `coinbase.nSequence != 0xFFFFFFFF` (as well as difficulty-boundary timestamp constraints), advertising `"!golditree"` in `rules` and `vbavailable` prevents older GBT clients that ignore unknown unprefixed rules from constructing invalid coinbase transactions once Golditree activates. Golditree requires the prefix. An unaware client MUST refuse the template as soon as `!golditree` appears in `vbavailable` at `STARTED`.
 
 # Specification
 
@@ -95,14 +95,14 @@ When Golditree reaches the `ACTIVE` state at block height $H_{\text{act}}$, all 
 | --- | --- | --- |
 | [BIP-54] | Block & transaction | Difficulty-boundary timestamps ($N \bmod 2016 = 0$ and $N \bmod 2016 = 2015$); max `2,500` legacy/P2SH sigops per non-coinbase tx; reject transactions with witness-stripped serialized size `= 64` bytes; coinbase `nLockTime = N - 1` and `nSequence != 0xFFFFFFFF` |
 | [BIP-P2ST] | SegWit v2 outputs | Native `OP_2 OP_PUSHBYTES_32 <STHash>` (`0x52 0x20 <32-byte>`) spending rules: witness length $\ge 2$, `script <= 10,000` bytes, remaining witness stack elements `<= 520` bytes unconditionally before script decoding, `merkle_path <= 2,048` bytes (`64` levels) and multiple of `32`, tagged `ScriptLeaf`/`ScriptBranch` Merkle root verification |
-| [BIP-LeafScript] | P2ST leaf scripts | Default script validation for valid [BIP-P2ST] inputs: [BIP-342] Tapscript semantics without annex or leaf version, `520`-byte stack/push limit, `1,000` stack+altstack limit, `LeafSigMsg`, per-input sigops budget `50 + w_len` (`50` per [BIP-340] check, `100` per [BIP-Schnorr448SF] check), and `OP_SUCCESS232`–`OP_SUCCESS234` (`0xE8`–`0xEA`) redefined as `OP_CHECK448SIG`, `OP_CHECK448SIGVERIFY`, and `OP_CHECK448SIGADD` |
+| [BIP-LeafScript] | P2ST leaf scripts | Default script validation for valid [BIP-P2ST] inputs: [BIP-342] Tapscript semantics without annex or leaf version, `520`-byte push and `1,000`-element stack+altstack limits unless L1 succeeds early, `LeafSigMsg`, per-input sigops budget `50 + w_len` (`50` per non-empty `OP_CHECKSIG*` check, `100` per non-empty `OP_CHECK448SIG*` check), and `OP_SUCCESS232`–`OP_SUCCESS234` (`0xE8`–`0xEA`) redefined as `OP_CHECK448SIG`, `OP_CHECK448SIGVERIFY`, and `OP_CHECK448SIGADD` |
 | [BIP-Schnorr448SF] | Signature verification | Canonical 56-byte Decaf448 public key and 112-byte Schnorr signature verification (`Verify`) invoked by `OP_CHECK448SIG`, `OP_CHECK448SIGVERIFY`, and `OP_CHECK448SIGADD` |
 
-None of the rules above is enforced while the deployment state is `DEFINED`, `STARTED`, `LOCKED_IN`, or `FAILED`. Once assigned BIP numbers, [BIP-P2ST], [BIP-LeafScript], and [BIP-Schnorr448SF] will be added to the `Requires` preamble header alongside `8` and `54`.
+Golditree adds no rules and leaves independently active rules in force while the deployment state is `DEFINED`, `STARTED`, `LOCKED_IN`, or `FAILED`. Once assigned BIP numbers, [BIP-P2ST], [BIP-LeafScript], and [BIP-Schnorr448SF] will be added to the `Requires` preamble header alongside `8` and `54`.
 
 ## Deployment Parameters
 
-Golditree uses unmodified [BIP-8] with `lockinontimeout = false`. Let $W$ denote the signalling retarget window (`2016` on Mainnet, Testnet4, and Signet; `144` on Regtest).
+In signalling mode Golditree uses [BIP-8] with `lockinontimeout = false`. Let $W$ denote the signalling retarget window (`2016` on Mainnet, Testnet4, and Signet; `144` on Regtest). The 144-block Regtest window and `ALWAYS_ACTIVE` mode are test-chain extensions. Testnet5 is outside this deployment.
 
 | Parameter | Mainnet | Testnet4 ([BIP-94]) | Signet ([BIP-325]) | Regtest |
 | --- | --- | --- | --- | --- |
@@ -110,13 +110,15 @@ Golditree uses unmodified [BIP-8] with `lockinontimeout = false`. Let $W$ denote
 | GBT rule name | `"!golditree"` | `"!golditree"` | `"!golditree"` | `"!golditree"` |
 | `bit` | `3` (`0x00000008`) | `3` (`0x00000008`) | `3` (`0x00000008`) | `3` (`0x00000008`) |
 | Retarget window $W$ | `2,016` blocks | `2,016` blocks | `2,016` blocks | `144` blocks |
-| `threshold` | `1,916` ($\ge 95\%$) | `1,512` ($75\%$) | `1,512` ($75\%$) or `ALWAYS_ACTIVE` | `108` ($75\%$) or `ALWAYS_ACTIVE` |
-| `startheight` | $H_{\text{start}}$ (`TBD`, multiple of `2,016`, $\ge 2,016$) | $H_{\text{start,t4}}$ (`TBD`, multiple of `2,016`, $\ge 2,016$) | Configurable / `ALWAYS_ACTIVE` | Configurable / `ALWAYS_ACTIVE` |
-| `timeoutheight` | $H_{\text{start}} + 26\,208$ (`13` periods, $\approx 6$ months) | $H_{\text{start,t4}} + 26\,208$ (`13` periods) | Configurable | Configurable |
-| `minimum_activation_height` | $H_{\text{start}} + 52\,416$ (`timeoutheight + 26,208`) | `0` (activates `1` period after lock-in) | Configurable | `0` |
+| `threshold` | `1,916` ($\ge 95\%$) | `1,512` ($75\%$) | `1,512` ($75\%$) | `108` ($75\%$) or `ALWAYS_ACTIVE` |
+| `startheight` | $H_{\text{start}}$ (`TBD`, multiple of `2,016`, $\ge 2,016$) | $H_{\text{start,t4}}$ (`TBD`, multiple of `2,016`, $\ge 2,016$) | TBD | Configurable / `ALWAYS_ACTIVE` |
+| `timeoutheight` | $H_{\text{start}} + 26\,208$ (`13` periods, $\approx 6$ months) | $H_{\text{start,t4}} + 26\,208$ (`13` periods) | TBD | Configurable |
+| `minimum_activation_height` | $H_{\text{start}} + 52\,416$ (`timeoutheight + 26,208`) | `0` (activates `1` period after lock-in) | TBD | `0` |
 | `lockinontimeout` | `false` | `false` | `false` | `false` |
 
 Parameter selection requirements before moving this BIP from `Draft` to `Complete`:
+- The provisional native v2/32 assignment conflicts with [BIP-360] and [BIP-460]. Coordinate exclusive use independently of bit `3` before scheduling. If another deployment uses v2/32, change the P2ST allocation, wallet encodings and vectors together.
+- Each public chain requires one agreed future schedule. In signalling mode require a start of at least $W$, timeout at least $2W$ after start, and all three heights aligned to $W$. Only fresh test chains (Regtest or private Signet) may select `ALWAYS_ACTIVE` at creation, with `DEFINED` at genesis and `ACTIVE` from height 1.
 - $H_{\text{start}}$ MUST be an exact multiple of `2,016` ($\ge 2,016$), chosen approximately one month ($\approx 2$ retarget periods) after coordinated reference software release, with no overlapping deployment on bit `3`.
 - On Mainnet, `timeoutheight` MUST equal $H_{\text{start}} + 26\,208$ (`13` retarget periods) and `minimum_activation_height` MUST equal $H_{\text{start}} + 52\,416$ (`26` retarget periods), guaranteeing `13` signalling periods (`26,208` blocks) and at least `13` `LOCKED_IN` periods (`26,208` blocks, up to `25` periods on Period 1 lock-in).
 - On Testnet4 ([BIP-94]), the existing 600-second timewarp rule ($T_N \ge T_{N-1} - 600$) is strictly tighter than [BIP-54]'s 7,200-second rule and remains in effect; all other [BIP-54] rules and the P2ST/LeafScript/Schnorr448SF stack activate per the Testnet4 parameters above.
@@ -129,7 +131,7 @@ $$(b.\texttt{nVersion} \mathbin{\&} \texttt{0xE0000000}) = \texttt{0x20000000} \
 
 Blocks whose top three bits are not `001` are treated as non-signalling. General-purpose version-rolling bits `13`–`28` ([BIP-320]) have no effect on Golditree signalling.
 
-The deployment state is constant across every retarget period of $W$ blocks (`floor(h / W)`) and depends exclusively on ancestors prior to the current retarget period (never on a block's own `nVersion`):
+In signalling mode the deployment state is constant across every retarget period of $W$ blocks (`floor(h / W)`) and depends exclusively on ancestors prior to the current retarget period (never on a block's own `nVersion`):
 - The genesis block (`h = 0`) and all blocks prior to `startheight` are in state `DEFINED`.
 - At `h = startheight`, the state transitions from `DEFINED` to `STARTED`.
 - At each retarget boundary `h` following a `STARTED` period, count the signalling blocks in the preceding $W$ blocks (`[h - W, h - 1]`):
@@ -142,14 +144,16 @@ The deployment state is constant across every retarget period of $W$ blocks (`fl
 In Donald Knuth’s pseudocode,
 
 ```
-Algorithm A (Golditree Deployment State). Given a block B at height h,
+Algorithm A (Golditree Deployment State). Given a block B at height h and mode
+(ALWAYS_ACTIVE or signalling). In signalling mode also given
 retarget window W (2016 on mainnet), bit = 3, threshold (1916 on mainnet),
 startheight, timeoutheight, and minimum_activation_height (all multiples
-of W, with startheight >= W, timeoutheight = startheight + 13 * W, and
-minimum_activation_height = timeoutheight + 13 * W on mainnet).
+of W, with startheight >= W and, on mainnet, timeoutheight = startheight + 13 * W and
+minimum_activation_height = timeoutheight + 13 * W).
 
 A1. [Genesis and period alignment.]
     If h = 0, return DEFINED;
+    If mode = ALWAYS_ACTIVE, return ACTIVE;
     If h mod W =/= 0, return State(parent(B)).
 
 A2. [Fetch prior period state.]
@@ -217,12 +221,9 @@ G5. [Enforce BIP-P2ST, BIP-LeafScript, and BIP-Schnorr448SF on SegWit v2 inputs.
     For each non-coinbase transaction T in B and each input I of T:
         Let spk be the scriptPubKey of the UTXO spent by I;
         If spk matches OP_2 OP_PUSHBYTES_32 <STHash> (34 bytes):
-            Validate I's witness stack against STHash per BIP-P2ST;
-            If BIP-P2ST fails, return FAIL;
-            Validate the revealed leaf script per BIP-LeafScript
-                (using BIP-Schnorr448SF Verify for OP_CHECK448SIG,
-                OP_CHECK448SIGVERIFY, and OP_CHECK448SIGADD);
-            If BIP-LeafScript fails, return FAIL.
+            Validate I's original witness per BIP-P2ST, passing STHash, T,
+                I's index and all spent outputs in input order;
+            If BIP-P2ST fails (including its single call to BIP-LeafScript), return FAIL.
 
 G6. [Accept block.]
     Return ACCEPT.
@@ -231,9 +232,9 @@ G6. [Accept block.]
 In case of any inconsistencies or ambivalence, the pseudocode description takes precedence over an informal specification, and the normative consensus details of each component specification remain governed by [BIP-54], [BIP-P2ST], [BIP-LeafScript], and [BIP-Schnorr448SF].
 
 The following cross-specification interactions are normatively clarified:
-- **Activation boundary alignment**: Because $H_{\text{act}} \bmod 2016 = 0$, [BIP-54]'s timewarp rule ($T_N \ge T_{N-1} - 7200$) applies starting on the very first `ACTIVE` block $N = H_{\text{act}}$ (comparing against the final `LOCKED_IN` block $H_{\text{act}} - 1$), and its Murch–Zawy rule applies cleanly at $N = H_{\text{act}} + 2015$ against $T_{H_{\text{act}}}$.
+- **Activation boundary alignment**: On the public chains, because $H_{\text{act}} \bmod 2016 = 0$, [BIP-54]'s timewarp rule ($T_N \ge T_{N-1} - 7200$) applies starting on the very first `ACTIVE` block $N = H_{\text{act}}$ (comparing against the final `LOCKED_IN` block $H_{\text{act}} - 1$), and its Murch–Zawy rule applies cleanly at $N = H_{\text{act}} + 2015$ against $T_{H_{\text{act}}}$. G2 uses 2,016-block boundaries even when $W = 144$ or `ALWAYS_ACTIVE` applies. A comparison may refer to a pre-activation ancestor.
 - **No UTXO creation-height exemption for P2ST**: Mirroring [BIP-141] and [BIP-341], any `OP_2 OP_PUSHBYTES_32 <STHash>` UTXO spent in an `ACTIVE` block is validated under [BIP-P2ST] and [BIP-LeafScript] regardless of the height at which it was created.
-- **Unassigned SegWit v2 lengths and P2SH wrapping**: Native SegWit v2 witness programs whose length is not `32` bytes (`2`–`31` or `33`–`40` bytes) remain unmodified anyone-can-spend outputs reserved for future soft forks (matching [BIP-341] for SegWit v1). Per [BIP-141], P2SH-wrapped witness programs apply only to SegWit version 0, so a P2SH `redeemScript` of `OP_2 OP_PUSHBYTES_32 <32-byte>` is evaluated as legacy Script, not as P2ST.
+- **Unassigned SegWit v2 lengths and P2SH wrapping**: Native SegWit v2 witness programs whose length is not `32` bytes (`2`–`31` or `33`–`40` bytes) remain subject to existing [BIP-141] rules (including rejection of false-valued programs) and are reserved for future soft forks (matching [BIP-341] for SegWit v1). [BIP-141] requires an empty native `scriptSig` or exactly the redeem-script push for P2SH-wrapped programs. Wrapped v2 programs remain unassigned and receive no P2ST protection.
 - **Independent sigop accounting and unchanged weight**: [BIP-54]'s `2,500`-sigop cap counts only legacy and P2SH `scriptSig`/`scriptPubKey`/`redeemScript` sigops and never counts [BIP-LeafScript] sigops. Conversely, [BIP-LeafScript]'s `50 + w_len` per-input budget is purely a script pass/fail bound that does not count toward [BIP-54]'s `2,500`-sigop cap or [BIP-141]'s `80,000` block-wide sigop limit. Golditree makes **no changes** to [BIP-141] transaction weight, block weight, or the 4:1 SegWit witness discount.
 - **64-byte base transaction ban and P2ST**: [BIP-54]'s ban on `64`-byte witness-stripped transactions applies uniformly to all transactions in an `ACTIVE` block. A standard 1-input, 1-output P2ST transaction has a base size of `94` bytes (well above `64`), whereas a pathological 1-input P2ST spend paying exclusively to a single 4-byte `scriptPubKey` (such as a 4-byte `OP_RETURN` output) serializes to `64` base bytes and is rejected under `G4`.
 - **[BIP-30] retirement**: For all blocks at height $N \ge H_{\text{act}}$, [BIP-54]'s coinbase `nLockTime`/`nSequence` enforcement guarantees coinbase uniqueness without [BIP-30] UTXO-set lookups.
@@ -248,7 +249,7 @@ Following [BIP-9] and [BIP-22]:
 
 ## Policy and Relay Recommendations (Non-Consensus)
 
-- **Before `ACTIVE`**: Nodes SHOULD continue treating SegWit v2 spends as non-standard and reject transactions violating [BIP-54] (`64`-byte base transactions and `> 2,500` legacy sigops) from the mempool. Wallets MUST NOT generate or fund mainnet P2ST outputs before activation.
+- **Before `ACTIVE`**: Nodes SHOULD continue treating SegWit v2 spends as non-standard and reject transactions violating [BIP-54] (`64`-byte base transactions and `> 2,500` legacy sigops) from the mempool. Wallets MUST NOT generate or fund P2ST outputs before activation on the selected chain. Recheck activation after reorganizations. Wallets MUST NOT wrap P2ST in P2SH.
 - **After `ACTIVE`**: Nodes SHOULD make [BIP-P2ST] outputs and [BIP-LeafScript] spends standard for relay, while continuing to discourage remaining `OP_SUCCESSx` opcodes and unknown public key types in `OP_CHECKSIG*` and `OP_CHECK448SIG*` as non-standard (matching [BIP-342]). Wallets and payment software are encouraged to pair Golditree with [BIP-P2STAddr] (`bc:` Baid64 addresses) and [BIP-Schnorr448Util] (Decaf448 key generation and hedged signing).
 
 # State-Machine Test Vectors
@@ -283,13 +284,13 @@ All mainnet vectors below instantiate `Algorithm A` with illustrative base heigh
 
 # Backward Compatibility
 
-Golditree is a strictly backward-compatible soft fork: every block valid under Golditree is valid under pre-Golditree Bitcoin consensus rules. Non-upgraded nodes will continue operating without modification, though they will treat SegWit version 2 outputs as anyone-can-spend and will not enforce [BIP-54]'s new restrictions; node operators are strongly encouraged to upgrade during the $\ge 6$-month `LOCKED_IN` grace period.
+Golditree is a strictly backward-compatible soft fork: every block valid under Golditree is valid under pre-Golditree Bitcoin consensus rules. Non-upgraded nodes will continue operating without modification, though they will treat SegWit version 2 outputs as anyone-can-spend and will not enforce [BIP-54]'s new restrictions; node operators are strongly encouraged to upgrade during the mainnet `26,208`-block minimum `LOCKED_IN` grace period.
 
 Golditree introduces no changes to [BIP-141] transaction weight, block weight, or the SegWit witness discount.
 
 # Miner Forward Compatibility
 
-Modern Bitcoin Core releases already avoid generating block templates violating [BIP-54]'s timestamp constraints (`29.0+`), `2,500`-sigop limit (`30.0+`), and `64`-byte base transaction ban (`0.16.1+`). Mining pool operators MUST additionally ensure that their coinbase-construction software sets `nLockTime = height - 1` and `nSequence != 0xFFFFFFFF` prior to `minimum_activation_height`, and that GBT consumers understand `"!golditree"`. The guaranteed 6-month minimum `LOCKED_IN` period is sized specifically to give pools and ASIC firmware ample upgrade lead time.
+Modern Bitcoin Core releases already avoid generating block templates violating [BIP-54]'s timestamp constraints (`29.0+`), `2,500`-sigop limit (`30.0+`), and `64`-byte base transaction ban (`0.16.1+`). Mining pool operators MUST additionally ensure that their coinbase-construction software sets `nLockTime = height - 1` and `nSequence != 0xFFFFFFFF` from the first `ACTIVE` block, and that GBT consumers understand `"!golditree"` before `STARTED` (before height 1 for `ALWAYS_ACTIVE`). The mainnet `26,208`-block minimum `LOCKED_IN` period is sized specifically to give pools and ASIC firmware ample upgrade lead time.
 
 # Reference Implementation
 
@@ -323,6 +324,8 @@ The BIP is licensed under the CC-BY-4.0 license.
 [BIP-340]: https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki
 [BIP-341]: https://github.com/bitcoin/bips/blob/master/bip-0341.mediawiki
 [BIP-342]: https://github.com/bitcoin/bips/blob/master/bip-0342.mediawiki
+[BIP-360]: ./bip-0360.mediawiki
+[BIP-460]: ./bip-0460.mediawiki
 [BIP-P2ST]: ./bip-p2st.md
 [BIP-LeafScript]: ./bip-leafscript.md
 [BIP-Schnorr448SF]: ./bip-schnorr448sf.md
