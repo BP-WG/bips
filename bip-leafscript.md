@@ -25,7 +25,7 @@ Directly reusing [BIP-342] Tapscript inside [BIP-P2ST] leaves two gaps:
 LeafScript resolves both gaps cleanly:
 - aligns [BIP-342] script validation, resource limits, and signature hashing with [BIP-P2ST];
 - introduces native, batch-verifiable Decaf448 signature checking (`OP_CHECK448SIG`, `OP_CHECK448SIGVERIFY`, `OP_CHECK448SIGADD`) using conflict-free `OP_SUCCESSx` slots;
-- preserves full compatibility with existing [BIP-340] scripts and leaves clean upgrade space for future cryptographic primitives.
+- retains [BIP-340] verification for 32-byte keys and leaves clean upgrade space for future cryptographic primitives.
 
 # Design
 
@@ -63,15 +63,15 @@ Including `OP_CHECK448SIGADD` alongside `OP_CHECK448SIG` and `OP_CHECK448SIGVERI
 
 [^3]: Dedicated Opcodes and Unknown Public Key Types.
 
-Using dedicated opcodes rather than overloading `OP_CHECKSIG*` with 56-byte unknown keys makes the signature algorithm explicit at parse time, keeps disassembly and static analysis unambiguous, and cleanly separates sigops budgets and future key-type namespaces. Keeping non-zero public keys of length other than 56 bytes as *unknown public key types* in `OP_CHECK448SIG*` preserves [BIP-342]'s soft-fork upgrade path (for example, to introduce tagged Decaf448 keys for new sighash modes). As in Tapscript, non-consensus relay policy should discourage unknown public key types by default.
+Using dedicated opcodes rather than overloading `OP_CHECKSIG*` with 56-byte unknown keys makes the signature algorithm explicit at parse time, keeps disassembly and static analysis unambiguous, and cleanly separates sigops costs and future key-type namespaces. Keeping non-empty public keys of lengths other than 32 and 56 bytes as *unknown public key types* in `OP_CHECK448SIG*` preserves [BIP-342]'s soft-fork upgrade path (for example, to introduce tagged Decaf448 keys for new sighash modes). As in Tapscript, non-consensus relay policy should discourage unknown public key types by default. Each family rejects the other's assigned key length to prevent a mismatched key from silently skipping signature verification.
 
 [^4]: Reusing `SigMsg` and `hash_TapSighash` with `scriptleaf_hash` and `key_version`.
 
-Reusing [BIP-341]'s `SigMsg` and `hash_TapSighash` (epoch `0x00`) preserves transaction-wide sub-hash caching (`sha_prevouts`, `sha_amounts`, `sha_scriptpubkeys`, `sha_sequences`, `sha_outputs`) across P2TR and P2ST inputs and avoids unnecessary tag proliferation. Cross-output replay between P2TR and P2ST is impossible because `SigMsg` unconditionally commits to the spent `scriptPubKey` (`OP_2` vs. `OP_1`, both 35 bytes when serialized in `CTxOut`) and the extension commits to `scriptleaf_hash` (tagged `"ScriptLeaf"`) rather than `tapleaf_hash` (tagged `"TapLeaf"`). Setting `key_version = 0x01` for `OP_CHECK448SIG*` provides additional domain separation from `key_version = 0x00` [BIP-340] checks.
+Reusing [BIP-341]'s `SigMsg` and `hash_TapSighash` (epoch `0x00`) preserves transaction-wide sub-hash caching (`sha_prevouts`, `sha_amounts`, `sha_scriptpubkeys`, `sha_sequences`, `sha_outputs`) across P2TR and P2ST inputs and avoids unnecessary tag proliferation. Cross-output replay between P2TR and P2ST is impossible because `SigMsg` unconditionally commits to the spent `scriptPubKey` (`OP_2` vs. `OP_1`, both 35 bytes when serialized in `CTxOut`) and the extension commits to `scriptleaf_hash` (tagged `"ScriptLeaf"`) rather than `tapleaf_hash` (tagged `"TapLeaf"`). Setting `key_version = 0x01` for `OP_CHECK448SIG*` provides additional domain separation from `key_version = 0x00` [BIP-340] checks. Cache `sha_single_output` by output index for repeated `SIGHASH_SINGLE` checks within the same transaction and spent-output context.
 
 [^5]: Sigops Budget Cost of `100` for Decaf448 and Unchanged Transaction Weight.
 
-Decaf448 operates over a 448-bit prime field and 446-bit scalars, making individual verification roughly 2–4× more computationally expensive than `secp256k1`. Charging `100` budget units (twice [BIP-342]'s `50`) cuts worst-case block verification work in half while remaining strictly below a single Schnorr448 signature's serialized witness size (`113` or `114` bytes including its `CompactSize` prefix). Thus, regular single-key, threshold, and even key-reusing witnesses are never constrained by the sigops budget — preserving the exact invariant established in [BIP-342]. Crucially, as in [BIP-342], this per-input sigops budget is solely a script-validation pass/fail bound: LeafScript sigops do not count toward the [BIP-141] block-wide 80,000 sigop limit and do not alter [BIP-141] transaction weight, block weight, or the 4:1 SegWit witness discount.
+Decaf448 operates over a 448-bit prime field and 446-bit scalars, with a different verification cost from `secp256k1`. Charging `100` budget units (twice [BIP-342]'s `50`) approximately halves the maximum number of checks at a fixed budget while remaining strictly below a single Schnorr448 signature's serialized witness size (`113` or `114` bytes including its `CompactSize` prefix). Thus, regular single-key, threshold, and key-reusing witnesses fit the budget when each non-empty check has a separately supplied standard signature. Reusing one signature for multiple checks can exhaust the budget. Crucially, as in [BIP-342], this per-input sigops budget is solely a script-validation pass/fail bound: LeafScript sigops do not count toward the [BIP-141] block-wide 80,000 sigop limit and do not alter [BIP-141] transaction weight, block weight, or the 4:1 SegWit witness discount. Before finalizing the charge, benchmark individual, mixed, batched and failing checks on representative hardware, reporting check counts and CPU time separately.
 
 # Specification
 
@@ -79,9 +79,9 @@ Decaf448 operates over a 448-bit prime field and 446-bit scalars, making individ
 
 - *Fail*: abort script execution and reject the transaction input.
 - *Succeed*: terminate script validation and accept the transaction input.
-- *LeafScript*: the witness script `S`, initial witness stack `W`, scriptleaf hash `scriptleaf_hash` ($k_1 = \mathtt{hash}_{\text{ScriptLeaf}}(\mathtt{compactSize}(S) \parallel S)$), and total serialized input witness byte length `w_len` (including the witness item count and per-item `CompactSize` prefixes) produced by [BIP-P2ST] validation.
+- *LeafScript*: the witness script `S`, initial witness stack `W`, scriptleaf hash `scriptleaf_hash` ($k_1 = \mathtt{hash}_{\text{ScriptLeaf}}(\mathtt{compactSize}(\mathtt{len}(S)) \parallel S)$), and total serialized input witness byte length `w_len` (including the witness item count and per-item `CompactSize` prefixes) produced by [BIP-P2ST] validation.
 - `Verify340`: `Verify` as specified in [BIP-340].
-- `Verify448`: `Verify` as specified in [BIP-Schnorr448SF].
+- `Verify448`: Algorithm V of [BIP-Schnorr448SF]. Batch success alone is insufficient.
 
 Other terms have the same meaning as in [BIP-141], [BIP-341], [BIP-342], and [BIP-P2ST].
 
@@ -99,6 +99,8 @@ The remaining `OP_SUCCESSx` opcode numbers in LeafScript are:
 `80, 98, 126–129, 131–134, 137–138, 141–142, 149–153, 187–231, 235–254`.
 
 ## Resource Limits
+
+L1 success skips the execution limits below. The script, path and initial argument size checks in [BIP-P2ST] and the initial stack count check in L1 always apply.
 
 - **Script size**: at most `10000` bytes (enforced by [BIP-P2ST] prior to LeafScript decoding).
 - **Stack element size**: at most `520` bytes for every element in the initial stack (enforced unconditionally by [BIP-P2ST] prior to LeafScript decoding), in push opcodes (including in unexecuted branches), and on the stack or altstack after every executed opcode.
@@ -121,19 +123,21 @@ where:
 ## LeafScript Validation and Signature Opcode Algorithms
 
 Validation of a LeafScript `S` with initial stack `W`, scriptleaf hash `scriptleaf_hash`, and serialized witness length `w_len` proceeds as follows:
+- Fail if `W` contains more than `1000` elements.
 - Decode `S` sequentially into opcodes `O[0..m-1]`. If any opcode belongs to the remaining `OP_SUCCESSx` set, succeed immediately (even if later bytes in `S` would fail to decode). Otherwise, if any push opcode extends past the end of `S`, fail.
-- Fail if `W` contains more than `1000` elements. Initialize sigops budget `B = 50 + w_len`, `codesep_pos = 0xFFFFFFFF`, and empty `altstack`.
+- Initialize sigops budget `B = 50 + w_len`, `codesep_pos = 0xFFFFFFFF`, and empty `altstack`.
 - Execute `O[0..m-1]` under [BIP-342] rules (with `MINIMALIF`, disabled `OP_CHECKMULTISIG`/`OP_CHECKMULTISIGVERIFY`, push opcodes limited to `520` bytes even in unexecuted branches, `OP_CHECKSIG*` using `LeafSigMsg` with `key_version = 0x00`, and `OP_CHECK448SIG*` evaluated by Algorithm C below). After each executed opcode, fail if total elements across `W` and `altstack` exceed `1000` or any element exceeds `520` bytes.
 - After execution completes, fail if any conditional block remains unclosed or if `W` does not contain exactly one element evaluating to true under `CastToBool()`. Otherwise succeed.
 
 In Donald Knuth’s pseudocode,
 ```
 Algorithm L (LeafScript Validation). Given script S, initial stack W,
-scriptleaf_hash, and serialized witness byte length w_len (having already
+scriptleaf_hash, serialized witness byte length w_len and transaction_context (having already
 passed BIP-P2ST Merkle, 10000-byte script, and 520-byte witness element
 bounds checks).
 
-L1. [Decode and check OP_SUCCESSx.]
+L1. [Check initial stack count, decode and check OP_SUCCESSx.]
+    If len(W) > 1000, return FAIL;
     Scan S sequentially, decoding opcodes O[0], O[1], ...:
         If the decoded opcode is in {80, 98, 126..129, 131..134, 137..138,
             141..142, 149..153, 187..231, 235..254}, return SUCCESS immediately;
@@ -141,7 +145,6 @@ L1. [Decode and check OP_SUCCESSx.]
     Let m be the total number of decoded opcodes.
 
 L2. [Initialize execution state.]
-    If len(W) > 1000, return FAIL;
     Set B <- 50 + w_len,
     Set codesep_pos <- 0xFFFFFFFF,
     Set alt <- empty stack,
@@ -173,7 +176,7 @@ L3. [Execute next opcode.]
 
 L4. [Enforce post-opcode resource limits.]
     If len(W) + len(alt) > 1000, return FAIL;
-    For each element x in W or alt:
+    For each newly introduced or changed element x in W or alt:
         If byte_size(x) > 520, return FAIL;
     Set i <- i + 1 and go to L3.
 
@@ -184,8 +187,8 @@ L5. [Final stack check.]
 ```
 
 ```
-Algorithm C (Signature Opcode Evaluation). Given stack W, opcode op,
-sigops budget B, codesep_pos, and parameters (pk_len, sig_len, cost,
+Algorithm C (Signature Opcode Evaluation). Given L's stack W and budget B by reference,
+opcode op, codesep_pos, scriptleaf_hash, transaction_context, and parameters (pk_len, sig_len, cost,
 key_version, Verify).
 
 C1. [Pop stack operands.]
@@ -201,8 +204,9 @@ C1. [Pop stack operands.]
         If byte_size(n_bytes) > 4, return FAIL;
         Set n <- decodeCScriptNum(n_bytes).
 
-C2. [Reject empty public key.]
-    If byte_size(pk) = 0, return FAIL.
+C2. [Reject empty and mismatched public keys.]
+    If byte_size(pk) = 0, return FAIL;
+    If byte_size(pk) in {32, 56} and byte_size(pk) =/= pk_len, return FAIL.
 
 C3. [Handle empty signature.]
     If byte_size(sig) = 0:
@@ -239,6 +243,8 @@ C6. [Push success result.]
 ```
 
 In case of any inconsistencies or ambivalence, the pseudocode description takes precedence over an informal specification.
+
+Wallets and signers MUST check every intended payment leaf before funding, including the script language, opcodes, key lengths, canonical key encodings and algorithm for each key. Reject unassigned key types and decoded `OP_SUCCESSx` instructions even in skipped branches. Enforce the type and authorization of dynamically supplied keys in the script. Under [BIP-342], `0xE8`–`0xEA` still cause unconditional success.
 
 # Examples
 
